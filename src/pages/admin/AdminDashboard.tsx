@@ -22,10 +22,12 @@ import { ErrorState, LoadingState } from '@/components/LoadingState';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { buildCsv, downloadCsvFile } from '@/lib/export';
+import { getGoogleMapsNavUrl } from '@/lib/maps';
 import { formatCurrency, formatDateTime } from '@/lib/pricing';
 import type {
   AdminAuditLog,
   Booking,
+  BookingStatusHistoryItem,
   ParcelSize,
   PassTransaction,
   PricingMode,
@@ -55,6 +57,9 @@ export const AdminDashboard: React.FC = () => {
     { id: string; email: string; phone: string | null; reason: string | null; status: string; created_at: string }[]
   >([]);
   const [signedDocUrl, setSignedDocUrl] = useState<{ riderId: string; url: string } | null>(null);
+  const [selectedBooking, setSelectedBooking] = useState<Booking | null>(null);
+  const [bookingHistory, setBookingHistory] = useState<BookingStatusHistoryItem[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Settings form state
   const [formSettings, setFormSettings] = useState<PricingSettings | null>(null);
@@ -338,6 +343,22 @@ export const AdminDashboard: React.FC = () => {
     }
     setNotice(`Deletion request marked ${status}.`);
     await loadAll();
+  };
+
+  const handleOpenBookingDetails = async (booking: Booking) => {
+    setSelectedBooking(booking);
+    setBookingHistory([]);
+    setLoadingHistory(true);
+    try {
+      const { data } = await supabase
+        .from('booking_status_history')
+        .select('*')
+        .eq('booking_id', booking.id)
+        .order('created_at', { ascending: true });
+      setBookingHistory((data as BookingStatusHistoryItem[]) ?? []);
+    } finally {
+      setLoadingHistory(false);
+    }
   };
 
   if (authLoading) return <LoadingState label="Checking admin session..." />;
@@ -657,62 +678,191 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
         ) : tab === 'bookings' ? (
-          <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-stone-50 border-b border-stone-200 text-stone-600">
-                <tr>
-                  <th className="p-3">Code</th>
-                  <th className="p-3">Status</th>
-                  <th className="p-3">Route</th>
-                  <th className="p-3">Parcel</th>
-                  <th className="p-3">Fare</th>
-                  <th className="p-3">Assigned Rider / Manual Dispatch</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100">
-                {bookings.map((b) => (
-                  <tr key={b.id}>
-                    <td className="p-3">
-                      <p className="font-mono font-bold">{b.booking_code}</p>
-                      <p className="text-[10px] text-stone-500">{formatDateTime(b.created_at)}</p>
-                    </td>
-                    <td className="p-3">
-                      <BookingStatusBadge status={b.status} />
-                    </td>
-                    <td className="p-3 max-w-xs">
-                      <p><strong>P:</strong> {b.pickup_landmark}</p>
-                      <p><strong>D:</strong> {b.drop_landmark}</p>
-                    </td>
-                    <td className="p-3">
-                      <span className="capitalize font-semibold">{b.parcel_size}</span> —{' '}
-                      {b.parcel_description}
-                    </td>
-                    <td className="p-3">{formatCurrency(b.estimated_delivery_fare)}</td>
-                    <td className="p-3">
-                      {b.rider ? (
-                        <span className="font-medium">{b.rider.full_name} ({b.rider.phone})</span>
-                      ) : (
-                        <span className="text-stone-400">Unassigned</span>
-                      )}
-                      {['REQUESTED', 'ACCEPTED'].includes(b.status) && (
-                        <select
-                          defaultValue=""
-                          onChange={(e) => void handleAssignRider(b.id, e.target.value)}
-                          className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1 text-[11px]"
-                        >
-                          <option value="">Manually assign rider...</option>
-                          {approvedRiders.map((r) => (
-                            <option key={r.user_id} value={r.user_id}>
-                              {r.profiles?.full_name ?? r.user_id} {r.is_online ? '(Online)' : '(Offline)'}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </td>
+          <div className="space-y-4">
+            {selectedBooking && (
+              <div className="rounded-2xl border border-teal-300 bg-white p-4 space-y-3 text-xs shadow-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-stone-900">
+                      Booking Details: <span className="font-mono">{selectedBooking.booking_code}</span>
+                    </h3>
+                    <p className="text-[11px] text-stone-500">
+                      Created {formatDateTime(selectedBooking.created_at)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <BookingStatusBadge status={selectedBooking.status} />
+                    <button
+                      type="button"
+                      onClick={() => setSelectedBooking(null)}
+                      className="rounded-lg border border-stone-300 px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:bg-stone-100"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 space-y-1">
+                    <p className="font-bold text-stone-900">Pickup &amp; Sender</p>
+                    <p>
+                      {selectedBooking.pickup_area?.name ? `${selectedBooking.pickup_area.name} — ` : ''}
+                      {selectedBooking.pickup_landmark}
+                    </p>
+                    <p>
+                      {selectedBooking.sender_name} ·{' '}
+                      <a href={`tel:${selectedBooking.sender_phone}`} className="text-teal-800 underline font-semibold">
+                        {selectedBooking.sender_phone}
+                      </a>
+                    </p>
+                    <a
+                      href={getGoogleMapsNavUrl({
+                        lat: selectedBooking.pickup_lat,
+                        lng: selectedBooking.pickup_lng,
+                        landmark: selectedBooking.pickup_landmark,
+                      })}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block text-sky-700 underline font-semibold pt-0.5"
+                    >
+                      Open Pickup in Google Maps
+                    </a>
+                  </div>
+
+                  <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 space-y-1">
+                    <p className="font-bold text-stone-900">Drop &amp; Receiver</p>
+                    <p>
+                      {selectedBooking.drop_area?.name ? `${selectedBooking.drop_area.name} — ` : ''}
+                      {selectedBooking.drop_landmark}
+                    </p>
+                    <p>
+                      {selectedBooking.receiver_name} ·{' '}
+                      <a href={`tel:${selectedBooking.receiver_phone}`} className="text-teal-800 underline font-semibold">
+                        {selectedBooking.receiver_phone}
+                      </a>
+                    </p>
+                    <a
+                      href={getGoogleMapsNavUrl({
+                        lat: selectedBooking.drop_lat,
+                        lng: selectedBooking.drop_lng,
+                        landmark: selectedBooking.drop_landmark,
+                      })}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-block text-sky-700 underline font-semibold pt-0.5"
+                    >
+                      Open Drop in Google Maps
+                    </a>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 space-y-1">
+                  <p>
+                    <strong>Parcel ({selectedBooking.parcel_size}):</strong> {selectedBooking.parcel_description}
+                  </p>
+                  {selectedBooking.delivery_instructions && (
+                    <p>
+                      <strong>Instructions:</strong> {selectedBooking.delivery_instructions}
+                    </p>
+                  )}
+                  <p>
+                    <strong>Fare:</strong> {formatCurrency(selectedBooking.estimated_delivery_fare)} ({selectedBooking.pricing_mode_snapshot}) ·{' '}
+                    <strong>Daily Booking:</strong> {selectedBooking.is_free_daily_booking ? 'Free first booking' : 'Covered by daily pass'}
+                  </p>
+                  {selectedBooking.cancellation_reason && (
+                    <p className="text-rose-800">
+                      <strong>Cancellation Reason:</strong> {selectedBooking.cancellation_reason}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <p className="font-bold text-stone-900 mb-1.5">Status History Timeline</p>
+                  {loadingHistory ? (
+                    <p className="text-stone-500">Loading history...</p>
+                  ) : bookingHistory.length === 0 ? (
+                    <p className="text-stone-500">No status history recorded.</p>
+                  ) : (
+                    <div className="space-y-1 border-l-2 border-teal-200 pl-3">
+                      {bookingHistory.map((h) => (
+                        <div key={h.id} className="text-[11px]">
+                          <span className="font-semibold text-stone-900">{h.to_status}</span>{' '}
+                          <span className="text-stone-500">
+                            ({h.actor_role ?? 'system'}) · {formatDateTime(h.created_at)}
+                          </span>
+                          {h.note && <span className="text-stone-600"> — {h.note}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-stone-50 border-b border-stone-200 text-stone-600">
+                  <tr>
+                    <th className="p-3">Code</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3">Route</th>
+                    <th className="p-3">Parcel</th>
+                    <th className="p-3">Fare</th>
+                    <th className="p-3">Assigned Rider / Manual Dispatch</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {bookings.map((b) => (
+                    <tr key={b.id}>
+                      <td className="p-3">
+                        <p className="font-mono font-bold">{b.booking_code}</p>
+                        <p className="text-[10px] text-stone-500">{formatDateTime(b.created_at)}</p>
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenBookingDetails(b)}
+                          className="mt-1 text-[11px] font-semibold text-teal-800 underline hover:text-teal-950"
+                        >
+                          View Details
+                        </button>
+                      </td>
+                      <td className="p-3">
+                        <BookingStatusBadge status={b.status} />
+                      </td>
+                      <td className="p-3 max-w-xs">
+                        <p><strong>P:</strong> {b.pickup_landmark}</p>
+                        <p><strong>D:</strong> {b.drop_landmark}</p>
+                      </td>
+                      <td className="p-3">
+                        <span className="capitalize font-semibold">{b.parcel_size}</span> —{' '}
+                        {b.parcel_description}
+                      </td>
+                      <td className="p-3">{formatCurrency(b.estimated_delivery_fare)}</td>
+                      <td className="p-3">
+                        {b.rider ? (
+                          <span className="font-medium">{b.rider.full_name} ({b.rider.phone})</span>
+                        ) : (
+                          <span className="text-stone-400">Unassigned</span>
+                        )}
+                        {['REQUESTED', 'ACCEPTED'].includes(b.status) && (
+                          <select
+                            defaultValue=""
+                            onChange={(e) => void handleAssignRider(b.id, e.target.value)}
+                            className="mt-1 block w-full rounded-lg border border-stone-300 px-2 py-1 text-[11px]"
+                          >
+                            <option value="">Manually assign rider...</option>
+                            {approvedRiders.map((r) => (
+                              <option key={r.user_id} value={r.user_id}>
+                                {r.profiles?.full_name ?? r.user_id} {r.is_online ? '(Online)' : '(Offline)'}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : tab === 'payments' ? (
           <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
