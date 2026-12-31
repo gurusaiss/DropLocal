@@ -14,17 +14,19 @@ import {
 } from 'lucide-react';
 import { MobileShell } from '@/components/MobileShell';
 import { ApprovalBadge, BookingStatusBadge } from '@/components/StatusBadge';
+import { BookingStepper } from '@/components/BookingStepper';
 import { EmptyState, ErrorState, LoadingState } from '@/components/LoadingState';
 import { UpiPassCard } from '@/components/UpiPassCard';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
+import { addDemoHistory, getDemoPassSummary, loadDemoStore, saveDemoStore } from '@/lib/demoData';
 import { getGoogleMapsNavUrl } from '@/lib/maps';
 import { formatCurrency, formatDateTime } from '@/lib/pricing';
 import { isValidOtp } from '@/lib/validation';
 import type { Booking, PassSummary } from '@/types/database';
 
 export const RiderDashboard: React.FC = () => {
-  const { user, profile, riderProfile, settings, serviceAreas, refreshProfile } = useAuth();
+  const { user, profile, riderProfile, settings, serviceAreas, refreshProfile, isDemoMode } = useAuth();
   const [activeTab, setActiveTab] = useState<'requests' | 'active' | 'pass' | 'profile'>('requests');
   const [openRequests, setOpenRequests] = useState<Booking[]>([]);
   const [myBookings, setMyBookings] = useState<Booking[]>([]);
@@ -60,6 +62,14 @@ export const RiderDashboard: React.FC = () => {
   const loadData = useCallback(async () => {
     if (!user) return;
     setError(null);
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      setPassSummary(getDemoPassSummary(store, user.id, 'rider'));
+      setMyBookings(store.bookings.filter((b) => b.rider_id === user.id));
+      setOpenRequests(store.bookings.filter((b) => b.status === 'REQUESTED' && !b.rider_id));
+      setLoading(false);
+      return;
+    }
     try {
       const [passRes, myRes, openRes] = await Promise.all([
         supabase.rpc('get_my_pass_summary', { p_pass_type: 'rider' }),
@@ -99,7 +109,7 @@ export const RiderDashboard: React.FC = () => {
 
   // Realtime updates for bookings, rider approval status, and rider pass activation
   useEffect(() => {
-    if (!user) return;
+    if (!user || isDemoMode) return;
     const channel = supabase
       .channel(`rider-${user.id}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => {
@@ -140,6 +150,15 @@ export const RiderDashboard: React.FC = () => {
 
     setTogglingOnline(true);
     try {
+      if (isDemoMode) {
+        const store = loadDemoStore();
+        const r = store.riders.find((item) => item.user_id === user.id);
+        if (r) r.is_online = !riderProfile.is_online;
+        saveDemoStore(store);
+        await refreshProfile();
+        await loadData();
+        return;
+      }
       const { error: updErr } = await supabase
         .from('rider_profiles')
         .update({ is_online: !riderProfile.is_online })
@@ -159,6 +178,22 @@ export const RiderDashboard: React.FC = () => {
     setNotice(null);
     setAcceptingId(bookingId);
     try {
+      if (isDemoMode && user) {
+        const store = loadDemoStore();
+        const b = store.bookings.find((item) => item.id === bookingId);
+        if (b && b.status === 'REQUESTED') {
+          b.status = 'ACCEPTED';
+          b.rider_id = user.id;
+          b.rider = { full_name: profile?.full_name ?? 'Srinivas Rao', phone: profile?.phone ?? '9848011223' };
+          b.accepted_at = new Date().toISOString();
+          addDemoHistory(store, bookingId, 'REQUESTED', 'ACCEPTED', 'rider', 'Accepted by rider (demo)');
+          saveDemoStore(store);
+        }
+        setNotice('Booking accepted! Head to pickup location.');
+        await loadData();
+        setActiveTab('active');
+        return;
+      }
       const { error: rpcErr } = await supabase.rpc('accept_booking', { p_booking_id: bookingId });
       if (rpcErr) throw rpcErr;
       setNotice('Booking accepted! Head to pickup location.');
@@ -177,6 +212,19 @@ export const RiderDashboard: React.FC = () => {
     setError(null);
     setPickingUpId(bookingId);
     try {
+      if (isDemoMode) {
+        const store = loadDemoStore();
+        const b = store.bookings.find((item) => item.id === bookingId);
+        if (b && b.status === 'ACCEPTED') {
+          b.status = 'PICKED_UP';
+          b.picked_up_at = new Date().toISOString();
+          addDemoHistory(store, bookingId, 'ACCEPTED', 'PICKED_UP', 'rider', 'Parcel picked up (demo)');
+          saveDemoStore(store);
+        }
+        setNotice('Parcel marked as Picked Up.');
+        await loadData();
+        return;
+      }
       const { error: rpcErr } = await supabase.rpc('mark_booking_picked_up', {
         p_booking_id: bookingId,
       });
@@ -200,6 +248,25 @@ export const RiderDashboard: React.FC = () => {
 
     setVerifyingId(bookingId);
     try {
+      if (isDemoMode) {
+        const store = loadDemoStore();
+        const b = store.bookings.find((item) => item.id === bookingId);
+        const otpRec = store.otps[bookingId];
+        if (!otpRec || otpRec.otp !== otp) {
+          throw new Error(`Invalid demo OTP. Hint: try ${otpRec?.otp ?? '7390'}`);
+        }
+        if (b) {
+          b.status = 'DELIVERED';
+          b.delivered_at = new Date().toISOString();
+          otpRec.verified_at = b.delivered_at;
+          addDemoHistory(store, bookingId, 'PICKED_UP', 'DELIVERED', 'rider', 'Delivered via OTP (demo)');
+          saveDemoStore(store);
+        }
+        setOtpInputs((prev) => ({ ...prev, [bookingId]: '' }));
+        setNotice('Delivery verified and completed!');
+        await loadData();
+        return;
+      }
       const { error: rpcErr } = await supabase.rpc('verify_delivery_otp', {
         p_booking_id: bookingId,
         p_otp: otp,
@@ -292,15 +359,22 @@ export const RiderDashboard: React.FC = () => {
       ]}
     >
       {/* Approval & Online Toggle Strip */}
-      <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-3.5 flex items-center justify-between gap-3">
+      <div className="mb-4 rounded-2xl border border-stone-200 bg-white p-3.5 shadow-xs flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-stone-800">Status:</span>
+            <span
+              className={`h-2.5 w-2.5 rounded-full shrink-0 ${
+                riderProfile?.is_online ? 'bg-emerald-500 ring-4 ring-emerald-100' : 'bg-stone-300'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="text-xs font-bold text-stone-800">
+              {riderProfile?.is_online ? 'Available for Requests' : 'Currently Offline'}
+            </span>
             <ApprovalBadge status={riderProfile?.approval_status ?? 'pending'} />
           </div>
-          <p className="text-[11px] text-stone-500 mt-1">
-            Pass: {hasActivePass ? 'Active' : 'Inactive'} ·{' '}
-            {riderProfile?.is_online ? 'Online for requests' : 'Offline'}
+          <p className="text-[11px] text-stone-500 mt-1 pl-4.5">
+            Daily Pass: <strong className={hasActivePass ? 'text-emerald-700' : 'text-amber-700'}>{hasActivePass ? 'Active' : 'Inactive'}</strong>
           </p>
         </div>
 
@@ -390,7 +464,10 @@ export const RiderDashboard: React.FC = () => {
             />
           ) : (
             visibleRequests.map((b) => (
-              <div key={b.id} className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2.5">
+              <div
+                key={b.id}
+                className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2.5 card-interactive animate-fade-in"
+              >
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-stone-900">{b.booking_code}</span>
                   <span className="rounded-full bg-teal-50 border border-teal-200 px-2 py-0.5 text-[10px] font-bold uppercase text-teal-900">
@@ -448,11 +525,15 @@ export const RiderDashboard: React.FC = () => {
               <EmptyState title="No active deliveries" description="Accepted bookings will appear here." />
             ) : (
               activeDeliveries.map((b) => (
-                <div key={b.id} className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3">
+                <div
+                  key={b.id}
+                  className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3 card-interactive animate-fade-in"
+                >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-mono font-bold">{b.booking_code}</span>
+                    <span className="text-xs font-mono font-bold tabular-nums">{b.booking_code}</span>
                     <BookingStatusBadge status={b.status} />
                   </div>
+                  <BookingStepper status={b.status} />
 
                   {/* Pickup Section */}
                   <div className="rounded-xl bg-stone-50 border border-stone-200 p-3 text-xs space-y-2">

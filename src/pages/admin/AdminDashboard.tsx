@@ -21,6 +21,7 @@ import { ApprovalBadge, BookingStatusBadge } from '@/components/StatusBadge';
 import { ErrorState, LoadingState } from '@/components/LoadingState';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
+import { addDemoHistory, demoReviewRider, loadDemoStore, resetDemoStore, saveDemoStore } from '@/lib/demoData';
 import { buildCsv, downloadCsvFile } from '@/lib/export';
 import { getGoogleMapsNavUrl } from '@/lib/maps';
 import { formatCurrency, formatDateTime } from '@/lib/pricing';
@@ -39,7 +40,7 @@ import type {
 type AdminTab = 'overview' | 'riders' | 'bookings' | 'payments' | 'settings' | 'audit';
 
 export const AdminDashboard: React.FC = () => {
-  const { user, profile, isAdmin, loading: authLoading, settings, refreshSettings, signOut } =
+  const { user, profile, isAdmin, isDemoMode, demoLogin, loading: authLoading, settings, refreshSettings, signOut } =
     useAuth();
   const [tab, setTab] = useState<AdminTab>('overview');
   const [loading, setLoading] = useState(true);
@@ -86,6 +87,20 @@ export const AdminDashboard: React.FC = () => {
       return;
     }
     setError(null);
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      setCustomerCount(12);
+      setRiders([...store.riders]);
+      setBookings([...store.bookings]);
+      setTransactions([...store.transactions]);
+      setAreas([...store.serviceAreas]);
+      setSizes([...store.parcelSizes]);
+      setAuditLogs([...store.auditLogs]);
+      setDeletionRequests([...store.deletionRequests]);
+      setFormSettings({ ...store.settings });
+      setLoading(false);
+      return;
+    }
     try {
       const [custRes, riderRes, bookRes, txRes, areaRes, sizeRes, auditRes, delRes] = await Promise.all([
         supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'customer'),
@@ -133,7 +148,7 @@ export const AdminDashboard: React.FC = () => {
   }, [authLoading, loadAll]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!isAdmin || isDemoMode) return;
     const ch = supabase
       .channel('admin-live')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, () => void loadAll())
@@ -148,6 +163,10 @@ export const AdminDashboard: React.FC = () => {
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginErr(null);
+    if (isDemoMode) {
+      demoLogin('admin', loginEmail || undefined);
+      return;
+    }
     setLoginBusy(true);
     try {
       const { error: err } = await supabase.auth.signInWithPassword({
@@ -170,6 +189,13 @@ export const AdminDashboard: React.FC = () => {
       status === 'rejected' || status === 'blocked'
         ? window.prompt(`Reason for ${status}:`) ?? undefined
         : undefined;
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      demoReviewRider(store, riderId, status, reason);
+      setNotice(`Rider updated to ${status} (demo).`);
+      await loadAll();
+      return;
+    }
     try {
       const { error: rpcErr } = await supabase.rpc('admin_review_rider', {
         p_rider_id: riderId,
@@ -198,6 +224,22 @@ export const AdminDashboard: React.FC = () => {
 
   const handleAssignRider = async (bookingId: string, riderId: string) => {
     if (!riderId) return;
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      const b = store.bookings.find((item) => item.id === bookingId);
+      const r = store.riders.find((item) => item.user_id === riderId);
+      if (b && r) {
+        addDemoHistory(store, bookingId, b.status, 'ACCEPTED', 'admin', `Manually assigned to ${r.profiles?.full_name ?? riderId} (demo)`);
+        b.rider_id = riderId;
+        b.rider = { full_name: r.profiles?.full_name ?? 'Rider', phone: r.profiles?.phone ?? '' };
+        b.status = 'ACCEPTED';
+        b.accepted_at = new Date().toISOString();
+        saveDemoStore(store);
+      }
+      setNotice('Rider manually assigned (demo).');
+      await loadAll();
+      return;
+    }
     try {
       const { error: rpcErr } = await supabase.rpc('admin_assign_rider', {
         p_booking_id: bookingId,
@@ -213,6 +255,36 @@ export const AdminDashboard: React.FC = () => {
 
   const handleVerifyTx = async (txId: string, approve: boolean) => {
     const reason = !approve ? window.prompt('Reason for rejecting payment:') ?? undefined : undefined;
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      const tx = store.transactions.find((t) => t.id === txId);
+      if (tx) {
+        tx.status = approve ? 'verified' : 'rejected';
+        tx.verified_at = new Date().toISOString();
+        tx.rejection_reason = reason ?? null;
+        if (approve) {
+          store.activePasses.push({
+            user_id: tx.user_id,
+            pass_type: tx.pass_type,
+            starts_at: new Date().toISOString(),
+            expires_at: new Date(Date.now() + 24 * 3600_000).toISOString(),
+          });
+        }
+        store.auditLogs.unshift({
+          id: `al-${Date.now()}`,
+          admin_id: 'demo-admin-1',
+          action: approve ? 'verify_pass_payment' : 'reject_pass_payment',
+          entity_type: 'pass_transaction',
+          entity_id: txId,
+          details: { amount: tx.amount, pass_type: tx.pass_type },
+          created_at: new Date().toISOString(),
+        });
+        saveDemoStore(store);
+      }
+      setNotice(approve ? 'Payment verified & demo pass activated.' : 'Payment rejected (demo).');
+      await loadAll();
+      return;
+    }
     try {
       const { error: rpcErr } = await supabase.rpc('admin_verify_pass_transaction', {
         p_tx_id: txId,
@@ -232,6 +304,15 @@ export const AdminDashboard: React.FC = () => {
     if (!formSettings) return;
     setSavingSettings(true);
     setError(null);
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      store.settings = { ...formSettings };
+      saveDemoStore(store);
+      setNotice('Settings saved (demo).');
+      await refreshSettings();
+      setSavingSettings(false);
+      return;
+    }
     try {
       const { error: updErr } = await supabase
         .from('pricing_settings')
@@ -267,6 +348,27 @@ export const AdminDashboard: React.FC = () => {
   const handleAddVillage = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newVillageName.trim() || !newVillageCode.trim()) return;
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      store.serviceAreas.push({
+        id: `area-demo-${Date.now()}`,
+        name: newVillageName.trim(),
+        code: newVillageCode.trim().toUpperCase(),
+        mandal: newVillageMandal.trim() || 'Elamanchili',
+        district: 'Anakapalli',
+        center_lat: null,
+        center_lng: null,
+        is_active: true,
+        sort_order: store.serviceAreas.length + 1,
+      });
+      saveDemoStore(store);
+      setNewVillageName('');
+      setNewVillageCode('');
+      setNotice('Village added (demo).');
+      await loadAll();
+      await refreshSettings();
+      return;
+    }
     try {
       const { error: insErr } = await supabase.from('service_areas').insert({
         name: newVillageName.trim(),
@@ -287,12 +389,29 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const handleToggleVillage = async (area: ServiceArea) => {
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      const target = store.serviceAreas.find((a) => a.id === area.id);
+      if (target) target.is_active = !target.is_active;
+      saveDemoStore(store);
+      await loadAll();
+      await refreshSettings();
+      return;
+    }
     await supabase.from('service_areas').update({ is_active: !area.is_active }).eq('id', area.id);
     await loadAll();
     await refreshSettings();
   };
 
   const handleToggleSize = async (size: ParcelSize) => {
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      const target = store.parcelSizes.find((s) => s.id === size.id);
+      if (target) target.is_enabled = !target.is_enabled;
+      saveDemoStore(store);
+      await loadAll();
+      return;
+    }
     await supabase.from('parcel_sizes').update({ is_enabled: !size.is_enabled }).eq('id', size.id);
     await loadAll();
   };
@@ -333,6 +452,15 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const handleUpdateDeletionRequest = async (id: string, status: 'processed' | 'rejected') => {
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      const target = store.deletionRequests.find((r) => r.id === id);
+      if (target) target.status = status;
+      saveDemoStore(store);
+      setNotice(`Deletion request marked ${status} (demo).`);
+      await loadAll();
+      return;
+    }
     const { error: err } = await supabase
       .from('account_deletion_requests')
       .update({ status })
@@ -348,6 +476,11 @@ export const AdminDashboard: React.FC = () => {
   const handleOpenBookingDetails = async (booking: Booking) => {
     setSelectedBooking(booking);
     setBookingHistory([]);
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      setBookingHistory(store.history.filter((h) => h.booking_id === booking.id));
+      return;
+    }
     setLoadingHistory(true);
     try {
       const { data } = await supabase
@@ -475,6 +608,20 @@ export const AdminDashboard: React.FC = () => {
           <p className="text-[11px] text-stone-400">Elamanchili Parcel Pickup &amp; Drop Operations</p>
         </div>
         <div className="flex items-center gap-2">
+          {isDemoMode && (
+            <button
+              type="button"
+              onClick={() => {
+                resetDemoStore();
+                void refreshSettings();
+                void loadAll();
+                setNotice('Demo sample data reset.');
+              }}
+              className="rounded-lg bg-amber-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+            >
+              Reset Demo
+            </button>
+          )}
           <button
             type="button"
             onClick={() => void loadAll()}
@@ -546,18 +693,23 @@ export const AdminDashboard: React.FC = () => {
             )}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {[
-                { label: 'Total Customers', value: customerCount },
-                { label: 'Total Riders', value: riders.length },
-                { label: 'Pending Approvals', value: pendingRiders.length },
-                { label: 'Online Riders', value: onlineRiders.length },
-                { label: 'Active Bookings', value: activeBookings.length },
-                { label: 'Completed Bookings', value: completedBookings.length },
-                { label: 'Cancelled Bookings', value: cancelledBookings.length },
-                { label: 'Pending UPI Passes', value: pendingTx.length },
+                { label: 'Total Customers', value: customerCount, accent: 'text-teal-800 border-t-teal-600' },
+                { label: 'Total Riders', value: riders.length, accent: 'text-sky-800 border-t-sky-600' },
+                { label: 'Pending Approvals', value: pendingRiders.length, accent: 'text-amber-800 border-t-amber-500' },
+                { label: 'Online Riders', value: onlineRiders.length, accent: 'text-emerald-800 border-t-emerald-600' },
+                { label: 'Active Bookings', value: activeBookings.length, accent: 'text-indigo-800 border-t-indigo-600' },
+                { label: 'Completed Bookings', value: completedBookings.length, accent: 'text-emerald-800 border-t-emerald-500' },
+                { label: 'Cancelled Bookings', value: cancelledBookings.length, accent: 'text-stone-700 border-t-stone-400' },
+                { label: 'Pending UPI Passes', value: pendingTx.length, accent: 'text-rose-800 border-t-rose-500' },
               ].map((stat) => (
-                <div key={stat.label} className="rounded-2xl border border-stone-200 bg-white p-4">
-                  <p className="text-[11px] font-medium text-stone-500">{stat.label}</p>
-                  <p className="text-2xl font-extrabold text-stone-900 mt-1">{stat.value}</p>
+                <div
+                  key={stat.label}
+                  className={`rounded-2xl border border-stone-200 border-t-4 ${stat.accent} bg-white p-4 card-interactive animate-fade-in`}
+                >
+                  <p className="text-[11px] font-semibold text-stone-500">{stat.label}</p>
+                  <p className={`text-2xl font-extrabold mt-1 tabular-nums ${stat.accent.split(' ')[0]}`}>
+                    {stat.value}
+                  </p>
                 </div>
               ))}
             </div>

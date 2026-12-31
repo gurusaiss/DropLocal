@@ -11,12 +11,12 @@ export const OfflineBanner: React.FC = () => {
     <>
       <InstallPromptBanner />
       {!isSupabaseConfigured && (
-        <div className="bg-amber-50 border-b border-amber-200 px-4 py-2 text-xs text-amber-950 flex items-center gap-2">
-          <AlertTriangle className="h-4 w-4 shrink-0 text-amber-700" />
+        <div className="bg-sky-50 border-b border-sky-200 px-4 py-1.5 text-[11px] text-sky-950 flex items-center gap-2">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-sky-700" />
           <span>
-            <strong>Setup required:</strong> Add <code>VITE_SUPABASE_URL</code> and{' '}
-            <code>VITE_SUPABASE_ANON_KEY</code> to <code>.env</code> to connect your Supabase
-            backend.
+            <strong>Demo Preview Mode:</strong> Using local Elamanchili sample data (no Supabase
+            connected yet). Add <code>VITE_SUPABASE_URL</code> &amp;{' '}
+            <code>VITE_SUPABASE_ANON_KEY</code> for live backend.
           </span>
         </div>
       )}

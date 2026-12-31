@@ -13,10 +13,12 @@ import {
 import { MobileShell } from '@/components/MobileShell';
 import { MapPinPicker } from '@/components/MapPinPicker';
 import { BookingStatusBadge } from '@/components/StatusBadge';
+import { BookingStepper } from '@/components/BookingStepper';
 import { EmptyState, ErrorState, LoadingState } from '@/components/LoadingState';
 import { UpiPassCard } from '@/components/UpiPassCard';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
+import { addDemoHistory, getDemoPassSummary, loadDemoStore, saveDemoStore } from '@/lib/demoData';
 import {
   estimateDeliveryFare,
   evaluateCustomerPassEligibility,
@@ -57,7 +59,7 @@ interface BookingDraft {
 }
 
 export const CustomerDashboard: React.FC = () => {
-  const { user, profile, settings, serviceAreas } = useAuth();
+  const { user, profile, settings, serviceAreas, isDemoMode } = useAuth();
   const [activeTab, setActiveTab] = useState<'book' | 'bookings' | 'pass' | 'info'>('book');
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [parcelSizes, setParcelSizes] = useState<ParcelSize[]>([]);
@@ -130,6 +132,14 @@ export const CustomerDashboard: React.FC = () => {
   const loadData = useCallback(async () => {
     if (!user) return;
     setError(null);
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      setBookings(store.bookings.filter((b) => b.customer_id === user.id));
+      setParcelSizes(store.parcelSizes.filter((s) => s.is_enabled));
+      setPassSummary(getDemoPassSummary(store, user.id, 'customer'));
+      setLoading(false);
+      return;
+    }
     try {
       const [bookingsRes, sizesRes, passRes] = await Promise.all([
         supabase
@@ -166,7 +176,7 @@ export const CustomerDashboard: React.FC = () => {
 
   // Realtime updates for customer's own bookings & pass approvals
   useEffect(() => {
-    if (!user) return;
+    if (!user || isDemoMode) return;
     const channel = supabase
       .channel(`customer-${user.id}`)
       .on(
@@ -237,6 +247,63 @@ export const CustomerDashboard: React.FC = () => {
 
     setSubmitting(true);
     try {
+      if (isDemoMode && user) {
+        const store = loadDemoStore();
+        const bkId = `bk-demo-${Date.now()}`;
+        const code = `DL-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+        const otp = String(Math.floor(1000 + Math.random() * 9000));
+        const pArea = store.serviceAreas.find((a) => a.id === draft.pickupAreaId) ?? null;
+        const dArea = store.serviceAreas.find((a) => a.id === draft.dropAreaId) ?? null;
+        const nowIso = new Date().toISOString();
+        store.bookings.unshift({
+          id: bkId,
+          booking_code: code,
+          customer_id: user.id,
+          rider_id: null,
+          status: 'REQUESTED',
+          pickup_area_id: draft.pickupAreaId || null,
+          pickup_landmark: draft.pickupLandmark.trim(),
+          pickup_lat: draft.pickupLat,
+          pickup_lng: draft.pickupLng,
+          drop_area_id: draft.dropAreaId || null,
+          drop_landmark: draft.dropLandmark.trim(),
+          drop_lat: draft.dropLat,
+          drop_lng: draft.dropLng,
+          sender_name: draft.senderName.trim(),
+          sender_phone: normalizeIndianPhone(draft.senderPhone),
+          receiver_name: draft.receiverName.trim(),
+          receiver_phone: normalizeIndianPhone(draft.receiverPhone),
+          parcel_size: draft.parcelSize,
+          parcel_description: draft.parcelDescription.trim(),
+          delivery_instructions: draft.deliveryInstructions.trim() || null,
+          is_free_daily_booking: eligibility.reason === 'free_daily_booking',
+          platform_pass_fee: 0,
+          estimated_delivery_fare: fareEstimate?.deliveryFare ?? null,
+          pricing_mode_snapshot: store.settings.pricing_mode,
+          dispatch_deadline_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+          accepted_at: null,
+          picked_up_at: null,
+          delivered_at: null,
+          cancelled_at: null,
+          cancellation_reason: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+          pickup_area: pArea ? { id: pArea.id, name: pArea.name } : null,
+          drop_area: dArea ? { id: dArea.id, name: dArea.name } : null,
+          customer: { full_name: profile?.full_name ?? 'Demo Customer', phone: profile?.phone ?? '9876543210' },
+          rider: null,
+        });
+        store.otps[bkId] = { otp, expires_at: new Date(Date.now() + 3 * 3600_000).toISOString(), attempts: 0, max_attempts: 5, verified_at: null };
+        addDemoHistory(store, bkId, null, 'REQUESTED', 'customer', 'Booking placed by customer (demo)');
+        saveDemoStore(store);
+        setCreatedBanner({ code, otp, isFree: eligibility.reason === 'free_daily_booking' });
+        setDraft((p) => ({ ...p, dropLandmark: '', dropLat: null, dropLng: null, receiverName: '', receiverPhone: '', parcelDescription: '', deliveryInstructions: '' }));
+        setIdempotencyKey(generateIdempotencyKey());
+        await loadData();
+        setActiveTab('bookings');
+        return;
+      }
+
       const { data, error: rpcErr } = await supabase.rpc('create_booking', {
         p_pickup_area_id: draft.pickupAreaId || null,
         p_pickup_landmark: draft.pickupLandmark.trim(),
@@ -297,6 +364,12 @@ export const CustomerDashboard: React.FC = () => {
 
   const handleRevealOtp = async (bookingId: string) => {
     setLoadingOtpId(bookingId);
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      setOtpMap((prev) => ({ ...prev, [bookingId]: store.otps[bookingId] ?? null }));
+      setLoadingOtpId(null);
+      return;
+    }
     try {
       const { data, error: rpcErr } = await supabase.rpc('get_my_booking_otp', {
         p_booking_id: bookingId,
@@ -313,6 +386,20 @@ export const CustomerDashboard: React.FC = () => {
   const handleCancelBooking = async (bookingId: string) => {
     if (!window.confirm('Cancel this parcel booking?')) return;
     setCancellingId(bookingId);
+    if (isDemoMode) {
+      const store = loadDemoStore();
+      const target = store.bookings.find((b) => b.id === bookingId);
+      if (target) {
+        addDemoHistory(store, bookingId, target.status, 'CANCELLED', 'customer', 'Cancelled by customer (demo)');
+        target.status = 'CANCELLED';
+        target.cancelled_at = new Date().toISOString();
+        target.cancellation_reason = 'Cancelled by customer';
+        saveDemoStore(store);
+      }
+      await loadData();
+      setCancellingId(null);
+      return;
+    }
     try {
       const { error: rpcErr } = await supabase.rpc('cancel_booking', {
         p_booking_id: bookingId,
@@ -564,9 +651,37 @@ export const CustomerDashboard: React.FC = () => {
                 })}
               </div>
               <div>
-                <label className="block text-xs font-medium text-stone-600 mb-1">
+                <label className="block text-xs font-medium text-stone-600 mb-1.5">
                   What are you sending? *
                 </label>
+                <div className="flex flex-wrap gap-1.5 mb-2">
+                  {[
+                    { label: 'Office Keys', size: 'small' as ParcelSizeCode },
+                    { label: 'Documents / Envelope', size: 'small' as ParcelSizeCode },
+                    { label: 'Phone Charger', size: 'small' as ParcelSizeCode },
+                    { label: 'Medicine Slip', size: 'small' as ParcelSizeCode },
+                    { label: 'Parcel Box', size: 'medium' as ParcelSizeCode },
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        setDraft((p) => ({
+                          ...p,
+                          parcelDescription: preset.label,
+                          parcelSize: preset.size,
+                        }))
+                      }
+                      className={`rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                        draft.parcelDescription === preset.label
+                          ? 'border-teal-700 bg-teal-50 text-teal-900 font-semibold'
+                          : 'border-stone-200 bg-stone-50 text-stone-700 hover:border-teal-300 hover:bg-teal-50/40'
+                      }`}
+                    >
+                      + {preset.label}
+                    </button>
+                  ))}
+                </div>
                 <input
                   type="text"
                   value={draft.parcelDescription}
@@ -682,14 +797,19 @@ export const CustomerDashboard: React.FC = () => {
               const otpInfo = otpMap[b.id];
               const canCancel = b.status === 'REQUESTED' || b.status === 'ACCEPTED';
               return (
-                <div key={b.id} className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2.5">
+                <div
+                  key={b.id}
+                  className="rounded-2xl border border-stone-200 bg-white p-4 space-y-3 card-interactive animate-fade-in"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <p className="text-xs font-mono font-bold text-stone-900">{b.booking_code}</p>
+                      <p className="text-xs font-mono font-bold text-stone-900 tabular-nums">{b.booking_code}</p>
                       <p className="text-[11px] text-stone-500">{formatDateTime(b.created_at)}</p>
                     </div>
                     <BookingStatusBadge status={b.status} />
                   </div>
+
+                  <BookingStepper status={b.status} />
 
                   <div className="text-xs space-y-1 bg-stone-50 rounded-xl p-2.5 border border-stone-100">
                     <p>

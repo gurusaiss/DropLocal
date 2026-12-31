@@ -1,13 +1,13 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Bike, Package, Shield, ArrowRight } from 'lucide-react';
+import { ArrowRight, Bike, MapPin, Package, PhoneCall, Shield, ShieldCheck } from 'lucide-react';
 import { OfflineBanner } from '@/components/OfflineBanner';
 import { useAuth } from '@/lib/auth';
 import { isSupabaseConfigured, supabase } from '@/lib/supabase';
 import { isValidEmail, isValidIndianPhone, isValidVehicleNumber, normalizeIndianPhone } from '@/lib/validation';
 
 export const AuthPage: React.FC = () => {
-  const { settings } = useAuth();
+  const { settings, isDemoMode, demoLogin } = useAuth();
   const appName = settings?.app_name ?? (import.meta.env.VITE_APP_NAME as string | undefined) ?? 'DropLocal';
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
@@ -25,6 +25,11 @@ export const AuthPage: React.FC = () => {
     e.preventDefault();
     setError(null);
     setMessage(null);
+
+    if (isDemoMode) {
+      demoLogin(mode === 'register' ? role : role, email || undefined, fullName || undefined);
+      return;
+    }
 
     if (!isSupabaseConfigured) {
       setError('Supabase is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to your .env file.');
@@ -93,21 +98,78 @@ export const AuthPage: React.FC = () => {
     <div className="min-h-screen bg-stone-50 flex flex-col">
       <OfflineBanner />
 
-      <div className="flex-1 flex flex-col justify-center px-4 py-8 max-w-md mx-auto w-full">
+      <div className="flex-1 flex flex-col justify-center px-4 py-8 max-w-md mx-auto w-full animate-fade-in">
         <div className="mb-6 text-center">
-          <div className="mx-auto h-14 w-14 rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-sm mb-3">
-            <Package className="h-7 w-7" />
+          <div className="mx-auto h-16 w-16 rounded-2xl bg-teal-700 text-white flex items-center justify-center shadow-md shadow-teal-900/15 mb-3">
+            <Package className="h-8 w-8" />
           </div>
-          <h1 className="text-2xl font-extrabold text-stone-900 tracking-tight">{appName}</h1>
-          <p className="text-xs font-medium text-teal-800 mt-1">
-            Local Parcel Pickup &amp; Drop · Elamanchili &amp; Nearby Villages
+          <h1 className="text-3xl font-extrabold text-stone-900 tracking-tight">{appName}</h1>
+          <p className="text-xs font-semibold text-teal-800 mt-1">
+            Hyperlocal Parcel Pickup &amp; Drop · Elamanchili &amp; Nearby Villages
           </p>
-          <p className="text-[11px] text-stone-500 mt-2 max-w-xs mx-auto">
-            Strictly for keys, documents, and permitted local parcels. Not food, grocery, or passenger rides.
+
+          <div className="mt-3.5 flex flex-wrap items-center justify-center gap-1.5 text-[11px] font-semibold text-stone-700">
+            <span className="inline-flex items-center gap-1 rounded-full bg-white border border-stone-200 px-2.5 py-1 shadow-xs">
+              <MapPin className="h-3 w-3 text-teal-700" />
+              Village-to-Village
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-white border border-stone-200 px-2.5 py-1 shadow-xs">
+              <ShieldCheck className="h-3 w-3 text-emerald-700" />
+              4-Digit OTP
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-white border border-stone-200 px-2.5 py-1 shadow-xs">
+              <PhoneCall className="h-3 w-3 text-sky-700" />
+              Direct Call
+            </span>
+          </div>
+
+          <p className="text-[11px] text-stone-500 mt-2.5 max-w-xs mx-auto leading-relaxed">
+            For keys, documents &amp; permitted local parcels only — never food, grocery, or passenger rides.
           </p>
         </div>
 
-        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-xs space-y-4">
+        <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm space-y-4">
+          {isDemoMode && (
+            <div className="rounded-xl border border-teal-200 bg-teal-50/80 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-bold text-teal-950">Try Instant Demo Mode</p>
+                <span className="rounded-full bg-teal-700 px-2 py-0.5 text-[10px] font-bold text-white">
+                  Live Sample Data
+                </span>
+              </div>
+              <p className="text-[11px] text-teal-800 leading-snug">
+                Tap a role below — or enter any email &amp; password — to explore every screen with
+                Elamanchili sample bookings.
+              </p>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => demoLogin('customer')}
+                  className="flex flex-col items-center gap-1 rounded-xl bg-white border border-teal-200 py-2.5 px-1 text-[11px] font-bold text-teal-900 hover:bg-teal-700 hover:text-white hover:border-teal-700 shadow-xs"
+                >
+                  <Package className="h-4 w-4" />
+                  Customer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => demoLogin('rider')}
+                  className="flex flex-col items-center gap-1 rounded-xl bg-white border border-sky-200 py-2.5 px-1 text-[11px] font-bold text-sky-900 hover:bg-sky-700 hover:text-white hover:border-sky-700 shadow-xs"
+                >
+                  <Bike className="h-4 w-4" />
+                  Rider
+                </button>
+                <button
+                  type="button"
+                  onClick={() => demoLogin('admin')}
+                  className="flex flex-col items-center gap-1 rounded-xl bg-white border border-stone-300 py-2.5 px-1 text-[11px] font-bold text-stone-900 hover:bg-stone-900 hover:text-white hover:border-stone-900 shadow-xs"
+                >
+                  <Shield className="h-4 w-4" />
+                  Admin
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 rounded-xl bg-stone-100 p-1">
             <button
               type="button"
