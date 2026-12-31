@@ -34,6 +34,7 @@ export const RiderDashboard: React.FC = () => {
   const [notice, setNotice] = useState<string | null>(null);
 
   const [acceptingId, setAcceptingId] = useState<string | null>(null);
+  const [skippedIds, setSkippedIds] = useState<string[]>([]);
   const [pickingUpId, setPickingUpId] = useState<string | null>(null);
   const [otpInputs, setOtpInputs] = useState<Record<string, string>>({});
   const [verifyingId, setVerifyingId] = useState<string | null>(null);
@@ -275,6 +276,7 @@ export const RiderDashboard: React.FC = () => {
   const pastDeliveries = myBookings.filter(
     (b) => b.status === 'DELIVERED' || b.status === 'CANCELLED',
   );
+  const visibleRequests = openRequests.filter((b) => !skippedIds.includes(b.id));
 
   return (
     <MobileShell
@@ -352,7 +354,7 @@ export const RiderDashboard: React.FC = () => {
       ) : activeTab === 'requests' ? (
         <div className="space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-bold text-stone-900">Nearby Requests ({openRequests.length})</h2>
+            <h2 className="text-sm font-bold text-stone-900">Nearby Requests ({visibleRequests.length})</h2>
             <button
               type="button"
               onClick={() => void loadData()}
@@ -381,13 +383,13 @@ export const RiderDashboard: React.FC = () => {
                 </button>
               }
             />
-          ) : openRequests.length === 0 ? (
+          ) : visibleRequests.length === 0 ? (
             <EmptyState
               title="No open parcel requests right now"
               description="Keep yourself Online. New bookings will appear here automatically."
             />
           ) : (
-            openRequests.map((b) => (
+            visibleRequests.map((b) => (
               <div key={b.id} className="rounded-2xl border border-stone-200 bg-white p-4 space-y-2.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-mono font-bold text-stone-900">{b.booking_code}</span>
@@ -411,18 +413,27 @@ export const RiderDashboard: React.FC = () => {
                     <strong>Est. Delivery Fare:</strong> {formatCurrency(b.estimated_delivery_fare)}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleAcceptBooking(b.id)}
-                  disabled={acceptingId === b.id || !riderProfile?.is_online}
-                  className="w-full rounded-xl bg-teal-700 py-2.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
-                >
-                  {acceptingId === b.id
-                    ? 'Accepting...'
-                    : !riderProfile?.is_online
-                      ? 'Go Online to Accept'
-                      : 'Accept Booking'}
-                </button>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSkippedIds((prev) => [...prev, b.id])}
+                    className="rounded-xl border border-stone-300 bg-stone-50 px-4 py-2.5 text-xs font-semibold text-stone-700 hover:bg-stone-100"
+                  >
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAcceptBooking(b.id)}
+                    disabled={acceptingId === b.id || !riderProfile?.is_online}
+                    className="flex-1 rounded-xl bg-teal-700 py-2.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50"
+                  >
+                    {acceptingId === b.id
+                      ? 'Accepting...'
+                      : !riderProfile?.is_online
+                        ? 'Go Online to Accept'
+                        : 'Accept Booking'}
+                  </button>
+                </div>
               </div>
             ))
           )}

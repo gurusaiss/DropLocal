@@ -5,6 +5,7 @@ import {
   Bike,
   Check,
   ClipboardList,
+  Download,
   IndianRupee,
   LayoutDashboard,
   LogOut,
@@ -20,6 +21,7 @@ import { ApprovalBadge, BookingStatusBadge } from '@/components/StatusBadge';
 import { ErrorState, LoadingState } from '@/components/LoadingState';
 import { useAuth } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
+import { buildCsv, downloadCsvFile } from '@/lib/export';
 import { formatCurrency, formatDateTime } from '@/lib/pricing';
 import type {
   AdminAuditLog,
@@ -49,6 +51,9 @@ export const AdminDashboard: React.FC = () => {
   const [areas, setAreas] = useState<ServiceArea[]>([]);
   const [sizes, setSizes] = useState<ParcelSize[]>([]);
   const [auditLogs, setAuditLogs] = useState<AdminAuditLog[]>([]);
+  const [deletionRequests, setDeletionRequests] = useState<
+    { id: string; email: string; phone: string | null; reason: string | null; status: string; created_at: string }[]
+  >([]);
   const [signedDocUrl, setSignedDocUrl] = useState<{ riderId: string; url: string } | null>(null);
 
   // Settings form state
@@ -77,7 +82,7 @@ export const AdminDashboard: React.FC = () => {
     }
     setError(null);
     try {
-      const [custRes, riderRes, bookRes, txRes, areaRes, sizeRes, auditRes] = await Promise.all([
+      const [custRes, riderRes, bookRes, txRes, areaRes, sizeRes, auditRes, delRes] = await Promise.all([
         supabase.from('profiles').select('id', { count: 'exact', head: true }).eq('role', 'customer'),
         supabase
           .from('rider_profiles')
@@ -98,6 +103,7 @@ export const AdminDashboard: React.FC = () => {
         supabase.from('service_areas').select('*').order('sort_order', { ascending: true }),
         supabase.from('parcel_sizes').select('*').order('sort_order', { ascending: true }),
         supabase.from('admin_audit_logs').select('*').order('created_at', { ascending: false }).limit(50),
+        supabase.from('account_deletion_requests').select('*').order('created_at', { ascending: false }).limit(50),
       ]);
 
       setCustomerCount(custRes.count ?? 0);
@@ -107,6 +113,9 @@ export const AdminDashboard: React.FC = () => {
       setAreas((areaRes.data as ServiceArea[]) ?? []);
       setSizes((sizeRes.data as ParcelSize[]) ?? []);
       setAuditLogs((auditRes.data as AdminAuditLog[]) ?? []);
+      setDeletionRequests(
+        (delRes.data as { id: string; email: string; phone: string | null; reason: string | null; status: string; created_at: string }[]) ?? [],
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load admin data.');
     } finally {
@@ -280,6 +289,54 @@ export const AdminDashboard: React.FC = () => {
 
   const handleToggleSize = async (size: ParcelSize) => {
     await supabase.from('parcel_sizes').update({ is_enabled: !size.is_enabled }).eq('id', size.id);
+    await loadAll();
+  };
+
+  const handleExportBookingsCsv = () => {
+    const csv = buildCsv(
+      ['Code', 'Status', 'Created At', 'Pickup', 'Drop', 'Parcel Size', 'Description', 'Fare', 'Rider'],
+      bookings.map((b) => [
+        b.booking_code,
+        b.status,
+        b.created_at,
+        b.pickup_landmark,
+        b.drop_landmark,
+        b.parcel_size,
+        b.parcel_description,
+        b.estimated_delivery_fare ?? 'TBD',
+        b.rider?.full_name ?? 'Unassigned',
+      ]),
+    );
+    downloadCsvFile(`droplocal-bookings-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+  };
+
+  const handleExportPaymentsCsv = () => {
+    const csv = buildCsv(
+      ['User', 'Phone', 'Pass Type', 'Amount', 'UTR', 'Status', 'Created At', 'Verified At'],
+      transactions.map((tx) => [
+        tx.profiles?.full_name ?? '',
+        tx.profiles?.phone ?? '',
+        tx.pass_type,
+        tx.amount,
+        tx.utr_number,
+        tx.status,
+        tx.created_at,
+        tx.verified_at ?? '',
+      ]),
+    );
+    downloadCsvFile(`droplocal-upi-passes-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+  };
+
+  const handleUpdateDeletionRequest = async (id: string, status: 'processed' | 'rejected') => {
+    const { error: err } = await supabase
+      .from('account_deletion_requests')
+      .update({ status })
+      .eq('id', id);
+    if (err) {
+      setError(err.message);
+      return;
+    }
+    setNotice(`Deletion request marked ${status}.`);
     await loadAll();
   };
 
@@ -482,6 +539,32 @@ export const AdminDashboard: React.FC = () => {
                   <p className="text-2xl font-extrabold text-stone-900 mt-1">{stat.value}</p>
                 </div>
               ))}
+            </div>
+            <div className="rounded-2xl border border-stone-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-stone-900">Operational Reports</h2>
+                <p className="text-xs text-stone-500">
+                  Export recent bookings and manual UPI pass transactions as CSV spreadsheets.
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportBookingsCsv}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export Bookings CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportPaymentsCsv}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-stone-300 bg-stone-50 px-3 py-2 text-xs font-semibold text-stone-800 hover:bg-stone-100"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export UPI Passes CSV
+                </button>
+              </div>
             </div>
           </div>
         ) : tab === 'riders' ? (
@@ -924,29 +1007,93 @@ export const AdminDashboard: React.FC = () => {
             </div>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-stone-50 border-b border-stone-200 text-stone-600">
-                <tr>
-                  <th className="p-3">Time</th>
-                  <th className="p-3">Action</th>
-                  <th className="p-3">Entity</th>
-                  <th className="p-3">Details</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100">
-                {auditLogs.map((log) => (
-                  <tr key={log.id}>
-                    <td className="p-3 whitespace-nowrap">{formatDateTime(log.created_at)}</td>
-                    <td className="p-3 font-mono font-semibold">{log.action}</td>
-                    <td className="p-3">{log.entity_type}</td>
-                    <td className="p-3 font-mono text-[10px] text-stone-600">
-                      {JSON.stringify(log.details)}
-                    </td>
+          <div className="space-y-4">
+            <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+              <div className="px-4 py-3 border-b border-stone-200 flex items-center justify-between">
+                <h2 className="text-sm font-bold text-stone-900">
+                  Account Deletion Requests ({deletionRequests.length})
+                </h2>
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-stone-50 border-b border-stone-200 text-stone-600">
+                  <tr>
+                    <th className="p-3">Date</th>
+                    <th className="p-3">Email</th>
+                    <th className="p-3">Phone</th>
+                    <th className="p-3">Reason</th>
+                    <th className="p-3">Status</th>
+                    <th className="p-3">Action</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {deletionRequests.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="p-4 text-center text-stone-500">
+                        No deletion requests.
+                      </td>
+                    </tr>
+                  ) : (
+                    deletionRequests.map((req) => (
+                      <tr key={req.id}>
+                        <td className="p-3 whitespace-nowrap">{formatDateTime(req.created_at)}</td>
+                        <td className="p-3 font-medium">{req.email}</td>
+                        <td className="p-3">{req.phone ?? '—'}</td>
+                        <td className="p-3 max-w-xs">{req.reason ?? '—'}</td>
+                        <td className="p-3 capitalize font-semibold">{req.status}</td>
+                        <td className="p-3">
+                          {req.status === 'pending' && (
+                            <div className="flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateDeletionRequest(req.id, 'processed')}
+                                className="rounded-lg bg-emerald-700 px-2 py-1 text-[11px] font-semibold text-white"
+                              >
+                                Mark Processed
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleUpdateDeletionRequest(req.id, 'rejected')}
+                                className="rounded-lg bg-rose-700 px-2 py-1 text-[11px] font-semibold text-white"
+                              >
+                                Reject
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-stone-200 bg-white">
+              <div className="px-4 py-3 border-b border-stone-200">
+                <h2 className="text-sm font-bold text-stone-900">Admin Audit Logs</h2>
+              </div>
+              <table className="w-full text-left text-xs">
+                <thead className="bg-stone-50 border-b border-stone-200 text-stone-600">
+                  <tr>
+                    <th className="p-3">Time</th>
+                    <th className="p-3">Action</th>
+                    <th className="p-3">Entity</th>
+                    <th className="p-3">Details</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id}>
+                      <td className="p-3 whitespace-nowrap">{formatDateTime(log.created_at)}</td>
+                      <td className="p-3 font-mono font-semibold">{log.action}</td>
+                      <td className="p-3">{log.entity_type}</td>
+                      <td className="p-3 font-mono text-[10px] text-stone-600">
+                        {JSON.stringify(log.details)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </main>

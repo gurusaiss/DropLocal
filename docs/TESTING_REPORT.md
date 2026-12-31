@@ -7,7 +7,7 @@ Date: 2026-12-30
 | Check | Command | Result | Details |
 | --- | --- | --- | --- |
 | TypeScript Strict Check | `npm run typecheck` | **PASSED** | 0 errors across all `src/` files |
-| Unit Tests (Vitest) | `npm test` | **PASSED** | 2 test files, 11/11 tests passed (`pricing.test.ts`, `validation.test.ts`) |
+| Unit Tests (Vitest) | `npm test` | **PASSED** | 3 test files, 13/13 tests passed (`pricing.test.ts`, `validation.test.ts`, `export.test.ts`) |
 | Production Web Build | `npm run build` | **PASSED** | Clean Vite production build with lazy-loaded `AdminDashboard` chunk (6.70 kB gzipped) + PWA manifest, icons, and service worker |
 | Capacitor Android Sync | `npx cap sync android` | **PASSED** | Synced latest `dist/` + `@capacitor/geolocation` & `@capacitor/status-bar` plugins into `android/` |
 | Android Debug APK Build | `.\gradlew.bat assembleDebug` | **BLOCKED (Local SDK Licenses)** | Gradle 8.11.1 configured `:app` cleanly, then stopped because `C:\Users\Guru Sai Sumith\AppData\Local\Android\Sdk` only has `platform-tools` and no accepted licenses for `build-tools;34.0.0` / `platforms;android-35`. |

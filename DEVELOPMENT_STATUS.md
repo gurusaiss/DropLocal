@@ -13,7 +13,7 @@ Last updated: 2026-12-30
 | 5. Rider Module | Completed | Onboarding + private ID image upload, admin approval gate, online/offline toggle, realtime feed, atomic accept, pickup, Google Maps external nav, sender/receiver call, 4-digit OTP delivery verification, pass UPI flow, history. |
 | 6. Admin Dashboard | Completed | Lazy-loaded `/admin` protected by `admin_roles`, KPI overview, overdue dispatch alerts, rider approval + signed ID image viewer, manual dispatch, UPI pass verification, configurable pricing/villages/parcel sizes, audit logs. |
 | 7. Legal & Compliance Pages | Completed | `/privacy`, `/terms`, `/restrictions`, `/refund-policy`, `/delete-account` (wired to `account_deletion_requests`). |
-| 8. Testing & Build Verification | Completed | `typecheck` passed, 11/11 unit tests passed, production `vite build` passed. |
+| 8. Testing & Build Verification | Completed | `typecheck` passed, 13/13 unit tests passed (`pricing`, `validation`, `export`), production `vite build` passed. |
 | 9. Web PWA (Add to Home Screen) | Completed | Added `public/manifest.webmanifest`, `public/icon-192.png`, `public/icon-512.png`, `public/icon-maskable-512.png`, `public/apple-touch-icon.png`, lightweight `public/sw.js` (app-shell only, never caches Supabase API), and 1-tap `InstallPromptBanner.tsx`. |
 | 10. Android Release Package | Synced (Local SDK License Step Needed) | `android/` Capacitor project synced with custom mipmap launcher icons & optional GPS permissions. Gradle 8.11.1 configured cleanly; needs `build-tools;34.0.0` & `platforms;android-35` installed with accepted Android SDK licenses to emit `app-debug.apk`. |
 
